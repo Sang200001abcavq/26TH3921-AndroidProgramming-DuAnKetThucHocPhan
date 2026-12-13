@@ -1,1 +1,1 @@
-# 26TH3921-AndroidProgramming-D-n-k-t-th-c-h-c-ph-n
+# 26TH3921-AndroidProgramming-Du An Ket Thuc Hoc Phan
