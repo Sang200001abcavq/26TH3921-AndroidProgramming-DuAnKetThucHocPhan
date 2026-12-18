@@ -64,6 +64,15 @@ public class TroDatabase extends SQLiteOpenHelper {
                 "SELECT _id, name FROM rooms WHERE occupied=0 ORDER BY name", null);
     }
 
+    public Cursor summary(int month, int year) {
+        return getReadableDatabase().rawQuery(
+                "SELECT (SELECT COUNT(*) FROM rooms), "
+                        + "(SELECT COUNT(*) FROM rooms WHERE occupied=0), "
+                        + "(SELECT COALESCE(SUM(total),0) FROM invoices WHERE paid=1 AND month=? AND year=?), "
+                        + "(SELECT COALESCE(SUM(total),0) FROM invoices WHERE paid=0)",
+                new String[]{String.valueOf(month), String.valueOf(year)});
+    }
+
     public Cursor invoiceRooms() {
         return getReadableDatabase().rawQuery("SELECT _id,name,rent FROM rooms ORDER BY name", null);
     }

@@ -77,6 +77,7 @@ public class MainActivity extends AppCompatActivity {
         menu.getMenu().add("Quản lý phòng").setOnMenuItemClickListener(item -> { showRooms(); return true; });
         menu.getMenu().add("Người thuê").setOnMenuItemClickListener(item -> { showTenants(); return true; });
         menu.getMenu().add("Hóa đơn").setOnMenuItemClickListener(item -> { showInvoices(); return true; });
+        menu.getMenu().add("Thống kê").setOnMenuItemClickListener(item -> { showStatistics(); return true; });
         menu.getMenu().add("Giá dịch vụ").setOnMenuItemClickListener(item -> { showSettings(); return true; });
         menu.show();
     }
@@ -88,6 +89,7 @@ public class MainActivity extends AppCompatActivity {
         addMenuButton("Quản lý phòng", "Xem danh sách và thêm phòng", this::showRooms);
         addMenuButton("Quản lý người thuê", "Xem danh sách và thêm người thuê", this::showTenants);
         addMenuButton("Hóa đơn", "Lập hóa đơn tháng và theo dõi thu tiền", this::showInvoices);
+        addMenuButton("Thống kê", "Xem tình hình phòng, doanh thu và công nợ", this::showStatistics);
         addMenuButton("Cài đặt giá dịch vụ", "Điều chỉnh đơn giá điện, nước và các khoản phí", this::showSettings);
     }
 
@@ -102,6 +104,45 @@ public class MainActivity extends AppCompatActivity {
         params.topMargin = dp(8);
         content.addView(button, params);
         button.setOnClickListener(v -> action.run());
+    }
+
+    private void showStatistics() {
+        content.removeAllViews();
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        int month = now.get(java.util.Calendar.MONTH) + 1;
+        int year = now.get(java.util.Calendar.YEAR);
+        addTitle("Thống kê");
+        addMessage("Doanh thu đã thu trong tháng " + month + "/" + year
+                + " được tính theo các hóa đơn đã đánh dấu đã thu.");
+        Cursor summary = database.summary(month, year);
+        if (summary.moveToFirst()) {
+            addStat("Tổng số phòng", String.valueOf(summary.getInt(0)));
+            addStat("Phòng còn trống", String.valueOf(summary.getInt(1)));
+            addStat("Doanh thu tháng này", formatMoney(summary.getLong(2)));
+            addStat("Tổng tiền chưa thu", formatMoney(summary.getLong(3)));
+        }
+        summary.close();
+        Button invoices = new Button(this);
+        invoices.setText("Mở hóa đơn");
+        content.addView(invoices);
+        invoices.setOnClickListener(v -> showInvoices());
+    }
+
+    private void addStat(String label, String value) {
+        TextView item = new TextView(this);
+        item.setText(label + "\\n" + value);
+        item.setTextSize(18);
+        item.setTextColor(0xFF172554);
+        item.setPadding(dp(16), dp(14), dp(16), dp(14));
+        item.setBackgroundColor(0xFFFFFFFF);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        content.addView(item, params);
+    }
+
+    private String formatMoney(long value) {
+        return String.format(java.util.Locale.getDefault(), "%,d đ", value);
     }
 
     private void showRooms() {
