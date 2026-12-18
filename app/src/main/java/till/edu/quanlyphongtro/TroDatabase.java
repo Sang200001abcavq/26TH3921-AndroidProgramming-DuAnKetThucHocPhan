@@ -8,13 +8,14 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 public class TroDatabase extends SQLiteOpenHelper {
     public TroDatabase(Context context) {
-        super(context, "quan_ly_phong_tro.db", null, 2);
+        super(context, "quan_ly_phong_tro.db", null, 4);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE rooms (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, rent INTEGER NOT NULL, note TEXT, occupied INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE tenants (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, room_id INTEGER NOT NULL, move_in TEXT, contract_end TEXT, deposit INTEGER NOT NULL DEFAULT 0, is_renting INTEGER NOT NULL DEFAULT 1, residence_registered INTEGER NOT NULL DEFAULT 0, residence_registered_date TEXT, FOREIGN KEY(room_id) REFERENCES rooms(_id))");
-        db.execSQL("CREATE TABLE invoices (_id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL, month INTEGER NOT NULL, year INTEGER NOT NULL, electricity INTEGER NOT NULL, water INTEGER NOT NULL, total INTEGER NOT NULL, paid INTEGER NOT NULL DEFAULT 0, UNIQUE(room_id, month, year), FOREIGN KEY(room_id) REFERENCES rooms(_id))");
+        db.execSQL("CREATE TABLE invoices (_id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL, month INTEGER NOT NULL, year INTEGER NOT NULL, electricity INTEGER NOT NULL, water INTEGER NOT NULL, total INTEGER NOT NULL, paid INTEGER NOT NULL DEFAULT 0, electricity_old INTEGER NOT NULL DEFAULT 0, electricity_new INTEGER NOT NULL DEFAULT 0, water_old INTEGER NOT NULL DEFAULT 0, water_new INTEGER NOT NULL DEFAULT 0, rent INTEGER NOT NULL DEFAULT 0, electricity_rate INTEGER NOT NULL DEFAULT 0, water_rate INTEGER NOT NULL DEFAULT 0, trash_fee INTEGER NOT NULL DEFAULT 0, internet_fee INTEGER NOT NULL DEFAULT 0, other_fee INTEGER NOT NULL DEFAULT 0, paid_date TEXT, UNIQUE(room_id, month, year), FOREIGN KEY(room_id) REFERENCES rooms(_id))");
+        createSettingsTable(db);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
@@ -25,6 +26,25 @@ public class TroDatabase extends SQLiteOpenHelper {
             db.execSQL("UPDATE tenants SET is_renting=0 WHERE name IN ('Lý Văn Long','Mai Thị Lan')");
             db.execSQL("UPDATE tenants SET residence_registered=1 WHERE name IN ('Nguyễn Văn An','Trần Thị Bình','Lê Hoàng Cường','Phạm Thị Dung','Phạm Minh Đức','Võ Thị Em','Đặng Thị Phương','Hoàng Văn Giang','Bùi Thị Hạnh','Ngô Quang Huy','Lý Văn Long','Mai Thị Lan')");
         }
+        if (oldVersion < 3) createSettingsTable(db);
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE invoices ADD COLUMN electricity_old INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN electricity_new INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN water_old INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN water_new INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN rent INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN electricity_rate INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN water_rate INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN trash_fee INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN internet_fee INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN other_fee INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE invoices ADD COLUMN paid_date TEXT");
+            db.execSQL("UPDATE invoices SET electricity_new=electricity, water_new=water");
+        }
+    }
+
+    private void createSettingsTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE app_settings (_id INTEGER PRIMARY KEY CHECK(_id=1), electricity INTEGER NOT NULL, water INTEGER NOT NULL, trash INTEGER NOT NULL, internet INTEGER NOT NULL, collection_day INTEGER NOT NULL, contract_notice_days INTEGER NOT NULL, residence_notice_days INTEGER NOT NULL)");
     }
 
     public void syncReportRooms() {
@@ -231,25 +251,183 @@ public class TroDatabase extends SQLiteOpenHelper {
     }
 
     public Cursor rooms() {
-        return getReadableDatabase().rawQuery("SELECT _id,name,rent,note,occupied FROM rooms ORDER BY name", null);
+        return rooms("Tất cả");
+    }
+
+    public Cursor rooms(String filter) {
+        return rooms(filter, "");
+    }
+
+    public Cursor rooms(String filter, String query) {
+        StringBuilder sql = new StringBuilder("SELECT _id,name,rent,note,occupied FROM rooms WHERE 1=1");
+        java.util.ArrayList<String> args = new java.util.ArrayList<>();
+        if (!"Tất cả".equals(filter)) sql.append(" AND occupied=").append("Trống".equals(filter) ? "0" : "1");
+        if (query != null && !query.trim().isEmpty()) {
+            sql.append(" AND name LIKE ?");
+            args.add("%" + query.trim() + "%");
+        }
+        sql.append(" ORDER BY name");
+        return getReadableDatabase().rawQuery(sql.toString(), args.toArray(new String[0]));
+    }
+
+    public Cursor roomDetails(long roomId) {
+        return getReadableDatabase().rawQuery(
+                "SELECT name,rent,note,occupied FROM rooms WHERE _id=?", new String[]{String.valueOf(roomId)});
+    }
+
+    public Cursor roomTenants(long roomId) {
+        return getReadableDatabase().rawQuery(
+                "SELECT name,contract_end FROM tenants WHERE room_id=? AND is_renting=1 ORDER BY name",
+                new String[]{String.valueOf(roomId)});
+    }
+
+    public Cursor roomInvoices(long roomId) {
+        return getReadableDatabase().rawQuery(
+                "SELECT month,year,total,paid FROM invoices WHERE room_id=? ORDER BY year DESC,month DESC LIMIT 5",
+                new String[]{String.valueOf(roomId)});
+    }
+
+    public Cursor tenants(String status) {
+        String where = "Tất cả".equals(status) ? "" : " WHERE tenants.is_renting=" + ("Đang ở".equals(status) ? "1" : "0");
+        return getReadableDatabase().rawQuery(
+                "SELECT tenants.name, tenants.phone, rooms.name, tenants.move_in, tenants.contract_end, tenants.deposit, "
+                        + "tenants.is_renting, tenants.residence_registered, tenants.residence_registered_date, tenants._id, tenants.room_id "
+                        + "FROM tenants INNER JOIN rooms ON tenants.room_id=rooms._id" + where + " ORDER BY tenants.name", null);
+    }
+
+    public Cursor settings() {
+        return getReadableDatabase().rawQuery("SELECT electricity,water,trash,internet,collection_day,contract_notice_days,residence_notice_days FROM app_settings WHERE _id=1", null);
+    }
+
+    public void saveSettings(int electricity, int water, int trash, int internet,
+                             int collectionDay, int contractDays, int residenceDays) {
+        ContentValues values = new ContentValues();
+        values.put("_id", 1); values.put("electricity", electricity); values.put("water", water);
+        values.put("trash", trash); values.put("internet", internet); values.put("collection_day", collectionDay);
+        values.put("contract_notice_days", contractDays); values.put("residence_notice_days", residenceDays);
+        getWritableDatabase().insertWithOnConflict("app_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public Cursor tenantAlertCounts(int contractDays, int residenceDays) {
+        return getReadableDatabase().rawQuery(
+                "SELECT SUM(CASE WHEN is_renting=1 AND julianday(contract_end)-julianday(date('now')) BETWEEN 0 AND ? THEN 1 ELSE 0 END), "
+                        + "SUM(CASE WHEN is_renting=1 AND residence_registered=0 AND julianday(date('now'))-julianday(move_in)>=? THEN 1 ELSE 0 END) FROM tenants",
+                new String[]{String.valueOf(contractDays), String.valueOf(residenceDays)});
+    }
+
+    public Cursor tenantsNeedingAttention(int contractDays, int residenceDays) {
+        return getReadableDatabase().rawQuery(
+                "SELECT _id FROM tenants WHERE is_renting=1 AND ((julianday(contract_end)-julianday(date('now')) BETWEEN 0 AND ?) "
+                        + "OR (residence_registered=0 AND julianday(date('now'))-julianday(move_in)>=?))",
+                new String[]{String.valueOf(contractDays), String.valueOf(residenceDays)});
+    }
+
+    public boolean hasUnpaidInvoices(long roomId) {
+        Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM invoices WHERE room_id=? AND paid=0 LIMIT 1",
+                new String[]{String.valueOf(roomId)});
+        boolean result = c.moveToFirst();
+        c.close();
+        return result;
+    }
+
+    public boolean updateTenant(long tenantId, String name, String phone, String contractEnd, long deposit) {
+        ContentValues v = new ContentValues();
+        v.put("name", name); v.put("phone", phone); v.put("contract_end", contractEnd); v.put("deposit", deposit);
+        return getWritableDatabase().update("tenants", v, "_id=?", new String[]{String.valueOf(tenantId)}) > 0;
+    }
+
+    public boolean extendTenantContract(long tenantId, String contractEnd) {
+        ContentValues v = new ContentValues();
+        v.put("contract_end", contractEnd);
+        return getWritableDatabase().update("tenants", v, "_id=? AND is_renting=1",
+                new String[]{String.valueOf(tenantId)}) > 0;
+    }
+
+    public boolean markResidenceRegistered(long tenantId, String registrationDate) {
+        ContentValues v = new ContentValues();
+        v.put("residence_registered", 1);
+        v.put("residence_registered_date", registrationDate);
+        return getWritableDatabase().update("tenants", v, "_id=? AND is_renting=1",
+                new String[]{String.valueOf(tenantId)}) > 0;
+    }
+
+    public boolean checkoutTenant(long tenantId) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues tenant = new ContentValues();
+        tenant.put("is_renting", 0);
+        if (db.update("tenants", tenant, "_id=? AND is_renting=1", new String[]{String.valueOf(tenantId)}) == 0) return false;
+        Cursor room = db.rawQuery("SELECT room_id FROM tenants WHERE _id=?", new String[]{String.valueOf(tenantId)});
+        if (room.moveToFirst()) {
+            long roomId = room.getLong(0);
+            Cursor active = db.rawQuery("SELECT 1 FROM tenants WHERE room_id=? AND is_renting=1 LIMIT 1",
+                    new String[]{String.valueOf(roomId)});
+            boolean occupied = active.moveToFirst();
+            active.close();
+            ContentValues value = new ContentValues();
+            value.put("occupied", occupied ? 1 : 0);
+            db.update("rooms", value, "_id=?", new String[]{String.valueOf(roomId)});
+        }
+        room.close();
+        return true;
+    }
+
+    public boolean deleteTenant(long tenantId) {
+        Cursor c = getReadableDatabase().rawQuery("SELECT is_renting FROM tenants WHERE _id=?",
+                new String[]{String.valueOf(tenantId)});
+        boolean allowed = c.moveToFirst() && c.getInt(0) == 0;
+        c.close();
+        return allowed && getWritableDatabase().delete("tenants", "_id=? AND is_renting=0",
+                new String[]{String.valueOf(tenantId)}) > 0;
+    }
+
+    public boolean isLatestUnpaidInvoice(long invoiceId) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT i.room_id FROM invoices i WHERE i._id=? AND i.paid=0 AND NOT EXISTS "
+                        + "(SELECT 1 FROM invoices newer WHERE newer.room_id=i.room_id AND "
+                        + "(newer.year>i.year OR (newer.year=i.year AND newer.month>i.month)))",
+                new String[]{String.valueOf(invoiceId)});
+        boolean result = c.moveToFirst();
+        c.close();
+        return result;
+    }
+
+    public boolean updateInvoice(long invoiceId, long electricityOld, long electricityNew,
+                                 long waterOld, long waterNew, long otherFee, long total) {
+        if (!isLatestUnpaidInvoice(invoiceId) || electricityNew < electricityOld || waterNew < waterOld) return false;
+        ContentValues v = new ContentValues();
+        v.put("electricity", electricityNew - electricityOld); v.put("water", waterNew - waterOld);
+        v.put("electricity_old", electricityOld); v.put("electricity_new", electricityNew);
+        v.put("water_old", waterOld); v.put("water_new", waterNew);
+        v.put("other_fee", otherFee); v.put("total", total);
+        return getWritableDatabase().update("invoices", v, "_id=? AND paid=0",
+                new String[]{String.valueOf(invoiceId)}) > 0;
+    }
+
+    public boolean deleteInvoice(long invoiceId) {
+        return isLatestUnpaidInvoice(invoiceId) && getWritableDatabase().delete("invoices",
+                "_id=? AND paid=0", new String[]{String.valueOf(invoiceId)}) > 0;
+    }
+
+    public Cursor roomUnpaidCount(long roomId) {
+        return getReadableDatabase().rawQuery("SELECT COUNT(*) FROM invoices WHERE room_id=? AND paid=0",
+                new String[]{String.valueOf(roomId)});
     }
 
     public Cursor tenants() {
         return getReadableDatabase().rawQuery(
                 "SELECT tenants.name, tenants.phone, rooms.name, tenants.move_in, tenants.contract_end, tenants.deposit, "
-                        + "tenants.is_renting, tenants.residence_registered, tenants.residence_registered_date "
+                        + "tenants.is_renting, tenants.residence_registered, tenants.residence_registered_date, tenants._id, tenants.room_id "
                         + "FROM tenants INNER JOIN rooms ON tenants.room_id=rooms._id ORDER BY tenants.name", null);
     }
 
-    public long addTenant(String name, String phone, long roomId, String moveIn, String contractEnd, long deposit) {
+    public long addTenant(String name, String phone, long roomId, String moveIn, String contractEnd,
+                          long deposit, boolean residenceRegistered, String residenceDate) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();
-        values.put("name", name);
-        values.put("phone", phone);
-        values.put("room_id", roomId);
-        values.put("move_in", moveIn);
-        values.put("contract_end", contractEnd);
-        values.put("deposit", deposit);
+        values.put("name", name); values.put("phone", phone); values.put("room_id", roomId);
+        values.put("move_in", moveIn); values.put("contract_end", contractEnd); values.put("deposit", deposit);
+        values.put("residence_registered", residenceRegistered ? 1 : 0);
+        values.put("residence_registered_date", residenceRegistered ? residenceDate : null);
         long id = db.insert("tenants", null, values);
         if (id != -1) {
             ContentValues room = new ContentValues();
@@ -277,28 +455,72 @@ public class TroDatabase extends SQLiteOpenHelper {
         return getReadableDatabase().rawQuery("SELECT _id,name,rent FROM rooms ORDER BY name", null);
     }
 
-    public Cursor invoices() {
+    public Cursor occupiedInvoiceRooms() {
+        return getReadableDatabase().rawQuery("SELECT _id,name,rent FROM rooms WHERE occupied=1 ORDER BY name", null);
+    }
+
+    public Cursor lastMeterReadings(long roomId) {
         return getReadableDatabase().rawQuery(
-                "SELECT invoices._id, rooms.name, invoices.month, invoices.year, invoices.electricity, "
-                        + "invoices.water, invoices.total, invoices.paid FROM invoices "
-                        + "INNER JOIN rooms ON invoices.room_id=rooms._id ORDER BY invoices.year DESC, invoices.month DESC", null);
+                "SELECT electricity_new,water_new FROM invoices WHERE room_id=? ORDER BY year DESC,month DESC LIMIT 1",
+                new String[]{String.valueOf(roomId)});
+    }
+
+    public Cursor invoices() {
+        return invoices("Tất cả", "", "Tất cả");
+    }
+
+    public Cursor invoices(String roomName, String month, String status) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT invoices._id,rooms.name,invoices.month,invoices.year,invoices.electricity,invoices.water,"
+                        + "invoices.total,invoices.paid,invoices.electricity_old,invoices.electricity_new,"
+                        + "invoices.water_old,invoices.water_new,invoices.rent,invoices.electricity_rate,"
+                        + "invoices.water_rate,invoices.trash_fee,invoices.internet_fee,invoices.other_fee,invoices.paid_date "
+                        + "FROM invoices INNER JOIN rooms ON invoices.room_id=rooms._id WHERE 1=1");
+        java.util.ArrayList<String> args = new java.util.ArrayList<>();
+        if (roomName != null && !roomName.isEmpty() && !"Tất cả".equals(roomName)) {
+            sql.append(" AND rooms.name=?"); args.add(roomName);
+        }
+        if (month != null && !month.isEmpty() && !"Tất cả".equals(month)) {
+            sql.append(" AND invoices.month=?"); args.add(month);
+        }
+        if ("Đã thu".equals(status)) sql.append(" AND invoices.paid=1");
+        else if ("Chưa thu".equals(status)) sql.append(" AND invoices.paid=0");
+        sql.append(" ORDER BY invoices.year DESC,invoices.month DESC,rooms.name");
+        return getReadableDatabase().rawQuery(sql.toString(), args.toArray(new String[0]));
     }
 
     public long addInvoice(long roomId, int month, int year, long electricity, long water, long total) {
-        ContentValues values = new ContentValues();
-        values.put("room_id", roomId);
-        values.put("month", month);
-        values.put("year", year);
-        values.put("electricity", electricity);
-        values.put("water", water);
-        values.put("total", total);
-        return getWritableDatabase().insert("invoices", null, values);
+        return addInvoice(roomId, month, year, 0, electricity, 0, water, 0, 0, 0, 0, 0, 0, total);
+    }
+
+    public long addInvoice(long roomId, int month, int year, long electricityOld, long electricityNew,
+                           long waterOld, long waterNew, long rent, long electricityRate, long waterRate,
+                           long trashFee, long internetFee, long otherFee, long total) {
+        ContentValues v = new ContentValues();
+        v.put("room_id", roomId); v.put("month", month); v.put("year", year);
+        v.put("electricity", electricityNew - electricityOld); v.put("water", waterNew - waterOld);
+        v.put("electricity_old", electricityOld); v.put("electricity_new", electricityNew);
+        v.put("water_old", waterOld); v.put("water_new", waterNew);
+        v.put("rent", rent); v.put("electricity_rate", electricityRate); v.put("water_rate", waterRate);
+        v.put("trash_fee", trashFee); v.put("internet_fee", internetFee); v.put("other_fee", otherFee);
+        v.put("total", total);
+        return getWritableDatabase().insert("invoices", null, v);
     }
 
     public boolean markInvoicePaid(long invoiceId) {
         ContentValues values = new ContentValues();
         values.put("paid", 1);
-        return getWritableDatabase().update("invoices", values, "_id=?", new String[]{String.valueOf(invoiceId)}) > 0;
+        values.put("paid_date", new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date()));
+        return getWritableDatabase().update("invoices", values, "_id=? AND paid=0",
+                new String[]{String.valueOf(invoiceId)}) > 0;
+    }
+
+    public boolean unmarkInvoicePaid(long invoiceId) {
+        ContentValues values = new ContentValues();
+        values.put("paid", 0); values.putNull("paid_date");
+        return getWritableDatabase().update("invoices", values, "_id=? AND paid=1",
+                new String[]{String.valueOf(invoiceId)}) > 0;
     }
 
     public boolean deleteRoom(long id) {
