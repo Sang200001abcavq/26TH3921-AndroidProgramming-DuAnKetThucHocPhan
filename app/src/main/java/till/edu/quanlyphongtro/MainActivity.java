@@ -151,6 +151,10 @@ public class MainActivity extends AppCompatActivity {
         form.setPadding(dp(20), dp(8), dp(20), 0);
         EditText name = new EditText(this);
         name.setHint("Tên phòng");
+        name.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+        name.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
         form.addView(name);
         EditText rent = new EditText(this);
         rent.setHint("Giá thuê mỗi tháng");
@@ -158,6 +162,11 @@ public class MainActivity extends AppCompatActivity {
         form.addView(rent);
         EditText note = new EditText(this);
         note.setHint("Ghi chú (không bắt buộc)");
+        note.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        note.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         form.addView(note);
         new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Thêm phòng").setView(form)
                 .setPositiveButton("Lưu", (dialog, which) -> {
