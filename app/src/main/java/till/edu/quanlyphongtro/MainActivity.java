@@ -9,10 +9,13 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.PopupMenu;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -39,6 +42,23 @@ public class MainActivity extends AppCompatActivity {
             return insets;
         });
 
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setBackgroundColor(0xFFFFFFFF);
+        Button menuButton = new Button(this);
+        menuButton.setText("☰");
+        menuButton.setTextSize(24);
+        menuButton.setContentDescription("Mở menu");
+        toolbar.addView(menuButton, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        TextView toolbarTitle = new TextView(this);
+        toolbarTitle.setText("Quản lý nhà trọ");
+        toolbarTitle.setTextSize(20);
+        toolbarTitle.setTextColor(0xFF172554);
+        toolbar.addView(toolbarTitle);
+        root.addView(toolbar);
+        menuButton.setOnClickListener(v -> showNavigationMenu(menuButton));
+
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20), dp(12), dp(20), dp(12));
@@ -48,19 +68,40 @@ public class MainActivity extends AppCompatActivity {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(0xFFFFFFFF);
-        Button roomsTab = new Button(this);
-        roomsTab.setText("Quản lý phòng");
-        Button settingsTab = new Button(this);
-        settingsTab.setText("Giá dịch vụ");
-        nav.addView(roomsTab, new LinearLayout.LayoutParams(0, dp(56), 1));
-        nav.addView(settingsTab, new LinearLayout.LayoutParams(0, dp(56), 1));
-        root.addView(nav);
-        roomsTab.setOnClickListener(v -> showRooms());
-        settingsTab.setOnClickListener(v -> showSettings());
-        showRooms();
+        showHome();
+    }
+
+    private void showNavigationMenu(android.view.View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add("Trang chủ").setOnMenuItemClickListener(item -> { showHome(); return true; });
+        menu.getMenu().add("Quản lý phòng").setOnMenuItemClickListener(item -> { showRooms(); return true; });
+        menu.getMenu().add("Người thuê").setOnMenuItemClickListener(item -> { showTenants(); return true; });
+        menu.getMenu().add("Hóa đơn").setOnMenuItemClickListener(item -> { showInvoices(); return true; });
+        menu.getMenu().add("Giá dịch vụ").setOnMenuItemClickListener(item -> { showSettings(); return true; });
+        menu.show();
+    }
+
+    private void showHome() {
+        content.removeAllViews();
+        addTitle("Quản lý nhà trọ");
+        addMessage("Chọn chức năng");
+        addMenuButton("Quản lý phòng", "Xem danh sách và thêm phòng", this::showRooms);
+        addMenuButton("Quản lý người thuê", "Xem danh sách và thêm người thuê", this::showTenants);
+        addMenuButton("Hóa đơn", "Lập hóa đơn tháng và theo dõi thu tiền", this::showInvoices);
+        addMenuButton("Cài đặt giá dịch vụ", "Điều chỉnh đơn giá điện, nước và các khoản phí", this::showSettings);
+    }
+
+    private void addMenuButton(String title, String description, Runnable action) {
+        Button button = new Button(this);
+        button.setText(title + "\n" + description);
+        button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setMinHeight(dp(72));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        content.addView(button, params);
+        button.setOnClickListener(v -> action.run());
     }
 
     private void showRooms() {
@@ -90,6 +131,204 @@ public class MainActivity extends AppCompatActivity {
         }
         cursor.close();
         if (!hasRooms) addMessage("Chưa có phòng. Nhấn “Thêm phòng” để bắt đầu.");
+    }
+
+    private void showInvoices() {
+        content.removeAllViews();
+        addTitle("Hóa đơn và thu tiền");
+        Button create = new Button(this);
+        create.setText("Lập hóa đơn tháng");
+        content.addView(create);
+        create.setOnClickListener(v -> showCreateInvoice());
+
+        Cursor cursor = database.invoices();
+        boolean found = false;
+        while (cursor.moveToNext()) {
+            found = true;
+            long invoiceId = cursor.getLong(0);
+            TextView row = new TextView(this);
+            row.setText(cursor.getString(1) + " — " + cursor.getInt(2) + "/" + cursor.getInt(3)
+                    + "\\nĐiện: " + cursor.getLong(4) + " kWh, nước: " + cursor.getLong(5) + " m³"
+                    + "\\nTổng: " + String.format(java.util.Locale.getDefault(), "%,d", cursor.getLong(6)) + " đ"
+                    + "\\nTrạng thái: " + (cursor.getInt(7) == 1 ? "Đã thu" : "Chưa thu"));
+            row.setTextSize(16);
+            row.setPadding(dp(16), dp(14), dp(16), dp(14));
+            row.setBackgroundColor(0xFFFFFFFF);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.topMargin = dp(8);
+            content.addView(row, params);
+            if (cursor.getInt(7) == 0) {
+                Button paid = new Button(this);
+                paid.setText("Đánh dấu đã thu");
+                content.addView(paid);
+                paid.setOnClickListener(v -> {
+                    database.markInvoicePaid(invoiceId);
+                    showInvoices();
+                });
+            }
+        }
+        cursor.close();
+        if (!found) addMessage("Chưa có hóa đơn.");
+    }
+
+    private void showCreateInvoice() {
+        Cursor roomCursor = database.invoiceRooms();
+        java.util.ArrayList<Long> roomIds = new java.util.ArrayList<>();
+        java.util.ArrayList<Long> rents = new java.util.ArrayList<>();
+        java.util.ArrayList<String> roomNames = new java.util.ArrayList<>();
+        while (roomCursor.moveToNext()) {
+            roomIds.add(roomCursor.getLong(0));
+            roomNames.add(roomCursor.getString(1));
+            rents.add(roomCursor.getLong(2));
+        }
+        roomCursor.close();
+        if (roomIds.isEmpty()) {
+            Toast.makeText(this, "Hãy thêm phòng trước khi lập hóa đơn.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        Spinner room = new Spinner(this);
+        room.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, roomNames));
+        form.addView(room);
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        EditText month = numericField("Tháng (1–12)", String.valueOf(today.get(java.util.Calendar.MONTH) + 1));
+        form.addView(month);
+        EditText year = numericField("Năm", String.valueOf(today.get(java.util.Calendar.YEAR)));
+        form.addView(year);
+        EditText electricity = numericField("Điện tiêu thụ (kWh)", "");
+        form.addView(electricity);
+        EditText water = numericField("Nước tiêu thụ (m³)", "");
+        form.addView(water);
+
+        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Lập hóa đơn").setView(form)
+                .setPositiveButton("Tính và lưu", (dialog, which) -> {
+                    try {
+                        int invoiceMonth = Integer.parseInt(month.getText().toString().trim());
+                        int invoiceYear = Integer.parseInt(year.getText().toString().trim());
+                        long electricUse = Long.parseLong(electricity.getText().toString().trim());
+                        long waterUse = Long.parseLong(water.getText().toString().trim());
+                        if (invoiceMonth < 1 || invoiceMonth > 12 || invoiceYear < 2000 || electricUse < 0 || waterUse < 0) {
+                            Toast.makeText(this, "Kiểm tra tháng, năm và chỉ số tiêu thụ.", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+                        long total = rents.get(room.getSelectedItemPosition())
+                                + electricUse * prefs.getInt("electric", 3500)
+                                + waterUse * prefs.getInt("water", 15000)
+                                + prefs.getInt("trash", 20000) + prefs.getInt("internet", 50000);
+                        long result = database.addInvoice(roomIds.get(room.getSelectedItemPosition()),
+                                invoiceMonth, invoiceYear, electricUse, waterUse, total);
+                        if (result == -1) {
+                            Toast.makeText(this, "Hóa đơn phòng này trong tháng đã tồn tại.", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, "Đã lưu hóa đơn: "
+                                    + String.format(java.util.Locale.getDefault(), "%,d", total) + " đ", Toast.LENGTH_SHORT).show();
+                            showInvoices();
+                        }
+                    } catch (NumberFormatException e) {
+                        Toast.makeText(this, "Nhập đầy đủ tháng, năm và mức tiêu thụ hợp lệ.", Toast.LENGTH_SHORT).show();
+                    }
+                }).setNegativeButton("Hủy", null).show();
+    }
+
+    private EditText numericField(String hint, String value) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        field.setText(value);
+        return field;
+    }
+
+    private void showTenants() {
+        content.removeAllViews();
+        addTitle("Quản lý người thuê");
+        Button add = new Button(this);
+        add.setText("Thêm người thuê");
+        content.addView(add);
+        add.setOnClickListener(v -> showAddTenant());
+        Cursor cursor = database.tenants();
+        boolean found = false;
+        while (cursor.moveToNext()) {
+            found = true;
+            TextView row = new TextView(this);
+            row.setText(cursor.getString(0) + "\\n" + cursor.getString(2)
+                    + "\\nĐiện thoại: " + (cursor.getString(1) == null ? "" : cursor.getString(1))
+                    + "\\nHợp đồng đến: " + cursor.getString(4));
+            row.setTextSize(16);
+            row.setPadding(dp(16), dp(14), dp(16), dp(14));
+            row.setBackgroundColor(0xFFFFFFFF);
+            content.addView(row);
+        }
+        cursor.close();
+        if (!found) addMessage("Chưa có người thuê.");
+    }
+
+    private void showAddTenant() {
+        Cursor rooms = database.availableRooms();
+        java.util.ArrayList<Long> roomIds = new java.util.ArrayList<>();
+        java.util.ArrayList<String> roomNames = new java.util.ArrayList<>();
+        while (rooms.moveToNext()) {
+            roomIds.add(rooms.getLong(0));
+            roomNames.add(rooms.getString(1));
+        }
+        rooms.close();
+        if (roomIds.isEmpty()) {
+            Toast.makeText(this, "Hãy thêm phòng còn trống trước.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText name = textField("Họ tên người thuê");
+        form.addView(name);
+        EditText phone = textField("Số điện thoại");
+        phone.setInputType(InputType.TYPE_CLASS_PHONE);
+        form.addView(phone);
+        Spinner room = new Spinner(this);
+        room.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, roomNames));
+        form.addView(room);
+        EditText moveIn = textField("Ngày vào ở (yyyy-MM-dd)");
+        form.addView(moveIn);
+        EditText contractEnd = textField("Ngày hết hạn hợp đồng (yyyy-MM-dd)");
+        form.addView(contractEnd);
+        EditText deposit = new EditText(this);
+        deposit.setHint("Tiền đặt cọc");
+        deposit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        form.addView(deposit);
+        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Thêm người thuê").setView(form)
+                .setPositiveButton("Lưu", (dialog, which) -> {
+                    String tenantName = name.getText().toString().trim();
+                    String startDate = moveIn.getText().toString().trim();
+                    String endDate = contractEnd.getText().toString().trim();
+                    if (tenantName.isEmpty() || !startDate.matches("\\d{4}-\\d{2}-\\d{2}")
+                            || !endDate.matches("\\d{4}-\\d{2}-\\d{2}") || endDate.compareTo(startDate) < 0) {
+                        Toast.makeText(this, "Nhập họ tên và ngày hợp đồng đúng dạng yyyy-MM-dd.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        long amount = deposit.getText().length() == 0 ? 0 : Long.parseLong(deposit.getText().toString());
+                        if (amount < 0 || database.addTenant(tenantName, phone.getText().toString().trim(),
+                                roomIds.get(room.getSelectedItemPosition()), startDate, endDate, amount) == -1) {
+                            Toast.makeText(this, "Không lưu được người thuê hoặc tiền cọc không hợp lệ.", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        Toast.makeText(this, "Đã thêm người thuê", Toast.LENGTH_SHORT).show();
+                        showTenants();
+                    } catch (NumberFormatException e) {
+                        Toast.makeText(this, "Tiền cọc không hợp lệ.", Toast.LENGTH_SHORT).show();
+                    }
+                }).setNegativeButton("Hủy", null).show();
+    }
+
+    private EditText textField(String hint) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+        return field;
     }
 
     private void showSettings() {
