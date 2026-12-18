@@ -19,6 +19,67 @@ public class TroDatabase extends SQLiteOpenHelper {
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { }
 
+    public boolean hasRooms() {
+        Cursor cursor = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM rooms", null);
+        boolean result = cursor.moveToFirst() && cursor.getInt(0) > 0;
+        cursor.close();
+        return result;
+    }
+
+    public void seedReportSample() {
+        if (hasRooms()) return;
+        addRoom("Phòng 101", 2500000, "");
+        addRoom("Phòng 102", 2300000, "");
+        addRoom("Phòng 201", 2800000, "");
+        addRoom("Phòng 202", 2800000, "");
+        addRoom("Phòng 301", 3000000, "");
+        Cursor room = getReadableDatabase().rawQuery("SELECT _id FROM rooms WHERE name=?", new String[]{"Phòng 101"});
+        if (room.moveToFirst()) {
+            java.util.Calendar today = java.util.Calendar.getInstance();
+            addInvoice(room.getLong(0), today.get(java.util.Calendar.MONTH) + 1,
+                    today.get(java.util.Calendar.YEAR), 85, 7, 2972500);
+        }
+        room.close();
+    }
+
+    public void completeReportImageSample() {
+        SQLiteDatabase db = getWritableDatabase();
+        Cursor count = db.rawQuery("SELECT COUNT(*) FROM rooms", null);
+        int existing = count.moveToFirst() ? count.getInt(0) : 0;
+        count.close();
+        if (existing != 5) return;
+
+        addRoom("Phòng 302", 3000000, "Dữ liệu mẫu");
+        addRoom("Phòng 303", 2800000, "Dữ liệu mẫu");
+        addRoom("Phòng 304", 2600000, "Dữ liệu mẫu");
+        addRoom("Phòng 305", 2500000, "Dữ liệu mẫu");
+        addRoom("Phòng 401", 3200000, "Dữ liệu mẫu");
+        addRoom("Phòng 402", 3000000, "Dữ liệu mẫu");
+        addRoom("Phòng 403", 2800000, "Dữ liệu mẫu");
+
+        db.execSQL("UPDATE rooms SET occupied=1 WHERE name IN ('Phòng 101','Phòng 201','Phòng 202','Phòng 302','Phòng 303','Phòng 304','Phòng 305','Phòng 401','Phòng 402')");
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        int month = today.get(java.util.Calendar.MONTH) + 1;
+        int year = today.get(java.util.Calendar.YEAR);
+        String[] sampleRooms = {"Phòng 102", "Phòng 201", "Phòng 202", "Phòng 301"};
+        for (String roomName : sampleRooms) {
+            Cursor room = db.rawQuery("SELECT _id FROM rooms WHERE name=?", new String[]{roomName});
+            if (room.moveToFirst()) {
+                boolean paid = roomName.equals("Phòng 301");
+                ContentValues invoice = new ContentValues();
+                invoice.put("room_id", room.getLong(0));
+                invoice.put("month", month);
+                invoice.put("year", year);
+                invoice.put("electricity", 85);
+                invoice.put("water", 7);
+                invoice.put("total", paid ? 25000000 : 2972500);
+                invoice.put("paid", paid ? 1 : 0);
+                db.insert("invoices", null, invoice);
+            }
+            room.close();
+        }
+    }
+
     public long addRoom(String name, long rent, String note) {
         ContentValues values = new ContentValues();
         values.put("name", name); values.put("rent", rent); values.put("note", note);

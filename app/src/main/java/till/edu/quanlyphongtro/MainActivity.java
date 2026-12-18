@@ -31,6 +31,8 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         WindowCompat.enableEdgeToEdge(getWindow());
         database = new TroDatabase(this);
+        database.seedReportSample();
+        database.completeReportImageSample();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -78,6 +80,7 @@ public class MainActivity extends AppCompatActivity {
         menu.getMenu().add("Người thuê").setOnMenuItemClickListener(item -> { showTenants(); return true; });
         menu.getMenu().add("Hóa đơn").setOnMenuItemClickListener(item -> { showInvoices(); return true; });
         menu.getMenu().add("Thống kê").setOnMenuItemClickListener(item -> { showStatistics(); return true; });
+        menu.getMenu().add("Nhắc việc").setOnMenuItemClickListener(item -> { showReminders(); return true; });
         menu.getMenu().add("Giá dịch vụ").setOnMenuItemClickListener(item -> { showSettings(); return true; });
         menu.show();
     }
@@ -85,12 +88,51 @@ public class MainActivity extends AppCompatActivity {
     private void showHome() {
         content.removeAllViews();
         addTitle("Quản lý nhà trọ");
-        addMessage("Chọn chức năng");
-        addMenuButton("Quản lý phòng", "Xem danh sách và thêm phòng", this::showRooms);
-        addMenuButton("Quản lý người thuê", "Xem danh sách và thêm người thuê", this::showTenants);
-        addMenuButton("Hóa đơn", "Lập hóa đơn tháng và theo dõi thu tiền", this::showInvoices);
-        addMenuButton("Thống kê", "Xem tình hình phòng, doanh thu và công nợ", this::showStatistics);
-        addMenuButton("Cài đặt giá dịch vụ", "Điều chỉnh đơn giá điện, nước và các khoản phí", this::showSettings);
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        Cursor summary = database.summary(now.get(java.util.Calendar.MONTH) + 1,
+                now.get(java.util.Calendar.YEAR));
+        if (summary.moveToFirst()) {
+            addDashboardGrid(summary.getInt(0), summary.getInt(1), summary.getLong(3), summary.getLong(2));
+        }
+        summary.close();
+        addDashboardGridButton("Phòng", "Quản lý phòng", this::showRooms,
+                "Người thuê", "Quản lý người thuê", this::showTenants);
+        addDashboardGridButton("Hóa đơn", "Lập hóa đơn", this::showInvoices,
+                "Lịch sử", "Xem hóa đơn đã lưu", this::showInvoices);
+        addDashboardGridButton("Thống kê", "Doanh thu và công nợ", this::showStatistics,
+                "Cài đặt giá", "Đơn giá dịch vụ", this::showSettings);
+    }
+
+    private void addDashboardGrid(int roomCount, int vacantCount, long unpaid, long revenue) {
+        addDashboardGridButton("Tổng số phòng", String.valueOf(roomCount), null,
+                "Phòng trống", String.valueOf(vacantCount), null);
+        addDashboardGridButton("Chưa thu tiền", formatMoney(unpaid), null,
+                "Doanh thu tháng", formatMoney(revenue), null);
+    }
+
+    private void addDashboardGridButton(String leftTitle, String leftSubtitle, Runnable leftAction,
+                                        String rightTitle, String rightSubtitle, Runnable rightAction) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        addDashboardCell(row, leftTitle, leftSubtitle, leftAction);
+        addDashboardCell(row, rightTitle, rightSubtitle, rightAction);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        content.addView(row, params);
+    }
+
+    private void addDashboardCell(LinearLayout row, String title, String subtitle, Runnable action) {
+        Button cell = new Button(this);
+        cell.setText(title + "\n" + subtitle);
+        cell.setAllCaps(false);
+        cell.setMinHeight(dp(78));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        params.setMargins(dp(4), 0, dp(4), 0);
+        row.addView(cell, params);
+        if (action == null) cell.setEnabled(false);
+        else cell.setOnClickListener(v -> action.run());
     }
 
     private void addMenuButton(String title, String description, Runnable action) {
@@ -104,6 +146,44 @@ public class MainActivity extends AppCompatActivity {
         params.topMargin = dp(8);
         content.addView(button, params);
         button.setOnClickListener(v -> action.run());
+    }
+
+    private void showReminders() {
+        content.removeAllViews();
+        addTitle("Nhắc việc");
+        int collectionDay = getPreferences(MODE_PRIVATE).getInt("collection_day", 5);
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        addMessage("Ngày nhắc thu tiền hằng tháng: " + collectionDay);
+        Cursor bills = database.invoices();
+        boolean unpaid = false;
+        while (bills.moveToNext()) {
+            if (bills.getInt(7) == 0) {
+                unpaid = true;
+                addMessage("Chưa thu: " + bills.getString(1) + ", kỳ "
+                        + bills.getInt(2) + "/" + bills.getInt(3) + " — "
+                        + formatMoney(bills.getLong(6)));
+            }
+        }
+        bills.close();
+        if (!unpaid) addMessage("Không có hóa đơn chưa thu.");
+        Cursor tenantCursor = database.tenants();
+        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        java.util.Calendar limit = (java.util.Calendar) today.clone();
+        limit.add(java.util.Calendar.DAY_OF_YEAR, 10);
+        String todayText = format.format(today.getTime());
+        String limitText = format.format(limit.getTime());
+        boolean contractAlert = false;
+        while (tenantCursor.moveToNext()) {
+            String end = tenantCursor.getString(4);
+            if (end != null && end.compareTo(todayText) >= 0 && end.compareTo(limitText) <= 0) {
+                contractAlert = true;
+                addMessage("Hợp đồng sắp hết hạn: " + tenantCursor.getString(0)
+                        + " (" + tenantCursor.getString(2) + "), ngày " + end);
+            }
+        }
+        tenantCursor.close();
+        if (!contractAlert) addMessage("Không có hợp đồng hết hạn trong 10 ngày tới.");
+        addMessage("Nhắc đăng ký cư trú chưa khả dụng vì hồ sơ người thuê chưa có trạng thái cư trú.");
     }
 
     private void showStatistics() {
@@ -130,7 +210,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void addStat(String label, String value) {
         TextView item = new TextView(this);
-        item.setText(label + "\\n" + value);
+        item.setText(label + "\n" + value);
         item.setTextSize(18);
         item.setTextColor(0xFF172554);
         item.setPadding(dp(16), dp(14), dp(16), dp(14));
@@ -189,9 +269,9 @@ public class MainActivity extends AppCompatActivity {
             long invoiceId = cursor.getLong(0);
             TextView row = new TextView(this);
             row.setText(cursor.getString(1) + " — " + cursor.getInt(2) + "/" + cursor.getInt(3)
-                    + "\\nĐiện: " + cursor.getLong(4) + " kWh, nước: " + cursor.getLong(5) + " m³"
-                    + "\\nTổng: " + String.format(java.util.Locale.getDefault(), "%,d", cursor.getLong(6)) + " đ"
-                    + "\\nTrạng thái: " + (cursor.getInt(7) == 1 ? "Đã thu" : "Chưa thu"));
+                    + "\nĐiện: " + cursor.getLong(4) + " kWh, nước: " + cursor.getLong(5) + " m³"
+                    + "\nTổng: " + String.format(java.util.Locale.getDefault(), "%,d", cursor.getLong(6)) + " đ"
+                    + "\nTrạng thái: " + (cursor.getInt(7) == 1 ? "Đã thu" : "Chưa thu"));
             row.setTextSize(16);
             row.setPadding(dp(16), dp(14), dp(16), dp(14));
             row.setBackgroundColor(0xFFFFFFFF);
@@ -199,6 +279,20 @@ public class MainActivity extends AppCompatActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             params.topMargin = dp(8);
             content.addView(row, params);
+            Button share = new Button(this);
+            share.setText("Chia sẻ hóa đơn");
+            content.addView(share);
+            String shareText = "HÓA ĐƠN TIỀN PHÒNG\nPhòng: " + cursor.getString(1)
+                    + "\nKỳ: " + cursor.getInt(2) + "/" + cursor.getInt(3)
+                    + "\nĐiện: " + cursor.getLong(4) + " kWh"
+                    + "\nNước: " + cursor.getLong(5) + " m³"
+                    + "\nTổng tiền: " + String.format(java.util.Locale.getDefault(), "%,d", cursor.getLong(6)) + " đ";
+            share.setOnClickListener(v -> {
+                android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                intent.setType("text/plain");
+                intent.putExtra(android.content.Intent.EXTRA_TEXT, shareText);
+                startActivity(android.content.Intent.createChooser(intent, "Chia sẻ hóa đơn"));
+            });
             if (cursor.getInt(7) == 0) {
                 Button paid = new Button(this);
                 paid.setText("Đánh dấu đã thu");
@@ -295,9 +389,9 @@ public class MainActivity extends AppCompatActivity {
         while (cursor.moveToNext()) {
             found = true;
             TextView row = new TextView(this);
-            row.setText(cursor.getString(0) + "\\n" + cursor.getString(2)
-                    + "\\nĐiện thoại: " + (cursor.getString(1) == null ? "" : cursor.getString(1))
-                    + "\\nHợp đồng đến: " + cursor.getString(4));
+            row.setText(cursor.getString(0) + "\n" + cursor.getString(2)
+                    + "\nĐiện thoại: " + (cursor.getString(1) == null ? "" : cursor.getString(1))
+                    + "\nHợp đồng đến: " + cursor.getString(4));
             row.setTextSize(16);
             row.setPadding(dp(16), dp(14), dp(16), dp(14));
             row.setBackgroundColor(0xFFFFFFFF);
