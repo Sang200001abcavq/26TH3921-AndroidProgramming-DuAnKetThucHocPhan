@@ -32,7 +32,6 @@ public class MainActivity extends AppCompatActivity {
         WindowCompat.enableEdgeToEdge(getWindow());
         database = new TroDatabase(this);
         database.seedReportSample();
-        database.completeReportImageSample();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -391,7 +390,9 @@ public class MainActivity extends AppCompatActivity {
             TextView row = new TextView(this);
             row.setText(cursor.getString(0) + "\n" + cursor.getString(2)
                     + "\nĐiện thoại: " + (cursor.getString(1) == null ? "" : cursor.getString(1))
-                    + "\nHợp đồng đến: " + cursor.getString(4));
+                    + "\nHợp đồng đến: " + cursor.getString(4)
+                    + "\nTrạng thái thuê: " + (cursor.getInt(6) == 1 ? "Đang thuê" : "Đã trả phòng")
+                    + "\nCư trú: " + (cursor.getInt(7) == 1 ? "Đã đăng ký" : "Chưa đăng ký"));
             row.setTextSize(16);
             row.setPadding(dp(16), dp(14), dp(16), dp(14));
             row.setBackgroundColor(0xFFFFFFFF);

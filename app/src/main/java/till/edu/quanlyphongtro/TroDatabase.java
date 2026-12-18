@@ -8,16 +8,59 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 public class TroDatabase extends SQLiteOpenHelper {
     public TroDatabase(Context context) {
-        super(context, "quan_ly_phong_tro.db", null, 1);
+        super(context, "quan_ly_phong_tro.db", null, 2);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE rooms (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, rent INTEGER NOT NULL, note TEXT, occupied INTEGER NOT NULL DEFAULT 0)");
-        db.execSQL("CREATE TABLE tenants (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, room_id INTEGER NOT NULL, move_in TEXT, contract_end TEXT, deposit INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(room_id) REFERENCES rooms(_id))");
+        db.execSQL("CREATE TABLE tenants (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, room_id INTEGER NOT NULL, move_in TEXT, contract_end TEXT, deposit INTEGER NOT NULL DEFAULT 0, is_renting INTEGER NOT NULL DEFAULT 1, residence_registered INTEGER NOT NULL DEFAULT 0, residence_registered_date TEXT, FOREIGN KEY(room_id) REFERENCES rooms(_id))");
         db.execSQL("CREATE TABLE invoices (_id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL, month INTEGER NOT NULL, year INTEGER NOT NULL, electricity INTEGER NOT NULL, water INTEGER NOT NULL, total INTEGER NOT NULL, paid INTEGER NOT NULL DEFAULT 0, UNIQUE(room_id, month, year), FOREIGN KEY(room_id) REFERENCES rooms(_id))");
     }
 
-    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { }
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE tenants ADD COLUMN is_renting INTEGER NOT NULL DEFAULT 1");
+            db.execSQL("ALTER TABLE tenants ADD COLUMN residence_registered INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE tenants ADD COLUMN residence_registered_date TEXT");
+            db.execSQL("UPDATE tenants SET is_renting=0 WHERE name IN ('Lý Văn Long','Mai Thị Lan')");
+            db.execSQL("UPDATE tenants SET residence_registered=1 WHERE name IN ('Nguyễn Văn An','Trần Thị Bình','Lê Hoàng Cường','Phạm Thị Dung','Phạm Minh Đức','Võ Thị Em','Đặng Thị Phương','Hoàng Văn Giang','Bùi Thị Hạnh','Ngô Quang Huy','Lý Văn Long','Mai Thị Lan')");
+        }
+    }
+
+    public void syncReportRooms() {
+        String[][] rows = {
+                {"Phòng 101", "2500000", "1", "Tầng 1"},
+                {"Phòng 102", "2300000", "0", "Tầng 1"},
+                {"Phòng 103", "2300000", "1", "Tầng 1"},
+                {"Phòng 104", "2500000", "1", "Tầng 1, phòng đôi"},
+                {"Phòng 201", "2800000", "1", "Tầng 2, có ban công"},
+                {"Phòng 202", "2800000", "1", "Tầng 2, phòng đôi"},
+                {"Phòng 203", "2800000", "1", "Tầng 2"},
+                {"Phòng 204", "2800000", "1", "Tầng 2, có ban công"},
+                {"Phòng 301", "3000000", "0", "Tầng 3, có máy lạnh"},
+                {"Phòng 302", "3000000", "1", "Tầng 3, có máy lạnh"},
+                {"Phòng 303", "3000000", "0", "Tầng 3, có máy lạnh"},
+                {"Phòng 304", "3000000", "1", "Tầng 3, có máy lạnh"}
+        };
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (String[] row : rows) {
+                ContentValues values = new ContentValues();
+                values.put("rent", Long.parseLong(row[1]));
+                values.put("occupied", Integer.parseInt(row[2]));
+                values.put("note", row[3]);
+                int updated = db.update("rooms", values, "name=?", new String[]{row[0]});
+                if (updated == 0) {
+                    values.put("name", row[0]);
+                    db.insertWithOnConflict("rooms", null, values, SQLiteDatabase.CONFLICT_IGNORE);
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
 
     public boolean hasRooms() {
         Cursor cursor = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM rooms", null);
@@ -27,19 +70,114 @@ public class TroDatabase extends SQLiteOpenHelper {
     }
 
     public void seedReportSample() {
-        if (hasRooms()) return;
-        addRoom("Phòng 101", 2500000, "");
-        addRoom("Phòng 102", 2300000, "");
-        addRoom("Phòng 201", 2800000, "");
-        addRoom("Phòng 202", 2800000, "");
-        addRoom("Phòng 301", 3000000, "");
-        Cursor room = getReadableDatabase().rawQuery("SELECT _id FROM rooms WHERE name=?", new String[]{"Phòng 101"});
-        if (room.moveToFirst()) {
-            java.util.Calendar today = java.util.Calendar.getInstance();
-            addInvoice(room.getLong(0), today.get(java.util.Calendar.MONTH) + 1,
-                    today.get(java.util.Calendar.YEAR), 85, 7, 2972500);
+        SQLiteDatabase db = getWritableDatabase();
+        Cursor marker = db.rawQuery("SELECT COUNT(*) FROM rooms WHERE name IN ('Phòng 101','Phòng 102','Phòng 103','Phòng 104','Phòng 201','Phòng 202','Phòng 203','Phòng 204','Phòng 301','Phòng 302','Phòng 303','Phòng 304')", null);
+        int legacyRooms = marker.moveToFirst() ? marker.getInt(0) : 0;
+        marker.close();
+        Cursor roomCount = db.rawQuery("SELECT COUNT(*) FROM rooms", null);
+        int existingRooms = roomCount.moveToFirst() ? roomCount.getInt(0) : 0;
+        roomCount.close();
+        Cursor tenantCount = db.rawQuery("SELECT COUNT(*) FROM tenants", null);
+        int existingTenants = tenantCount.moveToFirst() ? tenantCount.getInt(0) : 0;
+        tenantCount.close();
+        if (existingRooms > 0 && legacyRooms == existingRooms && existingTenants == 0) {
+            db.delete("invoices", null, null);
+            db.delete("rooms", null, null);
         }
-        room.close();
+        db.beginTransaction();
+        try {
+            db.delete("sqlite_sequence", "name='rooms'", null);
+            String[][] rooms = {
+                    {"Phòng 101","2500000","1","Tầng 1"}, {"Phòng 102","2300000","0","Tầng 1"},
+                    {"Phòng 103","2300000","1","Tầng 1"}, {"Phòng 104","2500000","1","Tầng 1, phòng đôi"},
+                    {"Phòng 201","2800000","1","Tầng 2, có ban công"}, {"Phòng 202","2800000","1","Tầng 2, phòng đôi"},
+                    {"Phòng 203","2800000","1","Tầng 2"}, {"Phòng 204","2800000","1","Tầng 2, có ban công"},
+                    {"Phòng 301","3000000","0","Tầng 3, có máy lạnh"}, {"Phòng 302","3000000","1","Tầng 3, có máy lạnh"},
+                    {"Phòng 303","3000000","0","Tầng 3, có máy lạnh"}, {"Phòng 304","3000000","1","Tầng 3, có máy lạnh"}
+            };
+            for (String[] row : rooms) {
+                ContentValues v = new ContentValues();
+                v.put("name", row[0]); v.put("rent", Long.parseLong(row[1]));
+                v.put("occupied", Integer.parseInt(row[2])); v.put("note", row[3]);
+                if (db.update("rooms", v, "name=?", new String[]{row[0]}) == 0) {
+                    db.insertOrThrow("rooms", null, v);
+                }
+            }
+            String[][] tenants = {
+                    {"Nguyễn Văn An","0900000101","1","2026-03-01","2027-03-01","2500000"},
+                    {"Trần Thị Bình","0900000103","3","2026-02-15","2027-02-15","2300000"},
+                    {"Lê Hoàng Cường","0900000104","4","2026-04-01","2027-04-01","2500000"},
+                    {"Phạm Thị Dung","0900000114","4","2026-04-01","2027-04-01","0"},
+                    {"Phạm Minh Đức","0900000201","5","2025-12-24","2026-12-30","2800000"},
+                    {"Võ Thị Em","0900000202","6","2026-06-01","2027-06-01","2800000"},
+                    {"Đặng Thị Phương","0900000212","6","2026-06-01","2027-06-01","0"},
+                    {"Hoàng Văn Giang","0900000203","7","2026-05-10","2027-05-10","2800000"},
+                    {"Bùi Thị Hạnh","0900000204","8","2026-03-27","2026-12-27","2800000"},
+                    {"Ngô Quang Huy","0900000302","10","2026-07-01","2027-07-01","3000000"},
+                    {"Đỗ Thị Khánh","0900000304","12","2026-12-09","2027-12-09","3000000"},
+                    {"Lý Văn Long","0900000102","2","2025-10-01","2026-09-30","2300000"},
+                    {"Mai Thị Lan","0900000301","9","2025-12-01","2026-05-31","3000000"}
+            };
+            String[] roomNamesById = {"Phòng 101","Phòng 102","Phòng 103","Phòng 104","Phòng 201","Phòng 202",
+                    "Phòng 203","Phòng 204","Phòng 301","Phòng 302","Phòng 303","Phòng 304"};
+            for (String[] row : tenants) {
+                Cursor existingTenant = db.rawQuery("SELECT 1 FROM tenants WHERE name=? LIMIT 1", new String[]{row[0]});
+                boolean alreadyExists = existingTenant.moveToFirst();
+                existingTenant.close();
+                if (alreadyExists) continue;
+                int roomIndex = Integer.parseInt(row[2]) - 1;
+                Cursor room = db.rawQuery("SELECT _id FROM rooms WHERE name=?",
+                        new String[]{roomNamesById[roomIndex]});
+                if (!room.moveToFirst()) {
+                    room.close();
+                    continue;
+                }
+                long roomId = room.getLong(0);
+                room.close();
+                ContentValues v = new ContentValues();
+                v.put("name", row[0]); v.put("phone", row[1]); v.put("room_id", roomId);
+                v.put("move_in", row[3]); v.put("contract_end", row[4]); v.put("deposit", Long.parseLong(row[5]));
+                boolean formerTenant = row[0].equals("Lý Văn Long") || row[0].equals("Mai Thị Lan");
+                v.put("is_renting", formerTenant ? 0 : 1);
+                v.put("residence_registered", row[0].equals("Đỗ Thị Khánh") ? 0 : 1);
+                db.insertOrThrow("tenants", null, v);
+            }
+            String[][] invoices = {
+                    {"2","8","2026","103","6","2793900","1"},
+                    {"1","9","2026","88","4","2916400","1"},{"2","9","2026","124","7","2877200","1"},
+                    {"3","9","2026","113","6","2826900","1"},{"4","9","2026","175","14","3373500","1"},
+                    {"5","9","2026","74","6","3198200","1"},{"6","9","2026","166","11","3571800","1"},
+                    {"7","9","2026","124","6","3363200","1"},{"8","9","2026","95","8","3295500","1"},
+                    {"10","9","2026","97","8","3532100","1"},
+                    {"1","10","2026","98","4","2949400","1"},{"3","10","2026","83","7","2741900","1"},
+                    {"4","10","2026","178","13","3369400","1"},{"5","10","2026","75","8","3229500","1"},
+                    {"6","10","2026","148","13","3540400","1"},{"7","10","2026","93","7","3274900","1"},
+                    {"8","10","2026","105","7","3314500","1"},{"10","10","2026","121","8","3611300","1"},
+                    {"1","11","2026","122","7","3102000","1"},{"3","11","2026","86","6","2761000","1"},
+                    {"4","11","2026","195","13","3477500","0"},{"5","11","2026","104","6","3324000","1"},
+                    {"6","11","2026","169","8","3581500","0"},{"7","11","2026","97","4","3269500","0"},
+                    {"8","11","2026","125","4","3367500","1"},{"10","11","2026","101","7","3558500","0"}
+            };
+            for (String[] row : invoices) {
+                Cursor room = db.rawQuery("SELECT _id FROM rooms WHERE name=?",
+                        new String[]{roomNamesById[Integer.parseInt(row[0]) - 1]});
+                if (!room.moveToFirst()) {
+                    room.close();
+                    continue;
+                }
+                long roomId = room.getLong(0);
+                room.close();
+                ContentValues v = new ContentValues();
+                v.put("room_id", roomId); v.put("month", Integer.parseInt(row[1]));
+                v.put("year", Integer.parseInt(row[2])); v.put("electricity", Long.parseLong(row[3]));
+                v.put("water", Long.parseLong(row[4])); v.put("total", Long.parseLong(row[5]));
+                v.put("paid", Integer.parseInt(row[6]));
+                db.insertWithOnConflict("invoices", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     public void completeReportImageSample() {
@@ -98,7 +236,8 @@ public class TroDatabase extends SQLiteOpenHelper {
 
     public Cursor tenants() {
         return getReadableDatabase().rawQuery(
-                "SELECT tenants.name, tenants.phone, rooms.name, tenants.move_in, tenants.contract_end, tenants.deposit "
+                "SELECT tenants.name, tenants.phone, rooms.name, tenants.move_in, tenants.contract_end, tenants.deposit, "
+                        + "tenants.is_renting, tenants.residence_registered, tenants.residence_registered_date "
                         + "FROM tenants INNER JOIN rooms ON tenants.room_id=rooms._id ORDER BY tenants.name", null);
     }
 
