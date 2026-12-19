@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 public class TroDatabase extends SQLiteOpenHelper {
     public TroDatabase(Context context) {
-        super(context, "quan_ly_phong_tro.db", null, 4);
+        super(context, "quan_ly_phong_tro.db", null, 5);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
@@ -16,6 +16,7 @@ public class TroDatabase extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE tenants (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, room_id INTEGER NOT NULL, move_in TEXT, contract_end TEXT, deposit INTEGER NOT NULL DEFAULT 0, is_renting INTEGER NOT NULL DEFAULT 1, residence_registered INTEGER NOT NULL DEFAULT 0, residence_registered_date TEXT, FOREIGN KEY(room_id) REFERENCES rooms(_id))");
         db.execSQL("CREATE TABLE invoices (_id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL, month INTEGER NOT NULL, year INTEGER NOT NULL, electricity INTEGER NOT NULL, water INTEGER NOT NULL, total INTEGER NOT NULL, paid INTEGER NOT NULL DEFAULT 0, electricity_old INTEGER NOT NULL DEFAULT 0, electricity_new INTEGER NOT NULL DEFAULT 0, water_old INTEGER NOT NULL DEFAULT 0, water_new INTEGER NOT NULL DEFAULT 0, rent INTEGER NOT NULL DEFAULT 0, electricity_rate INTEGER NOT NULL DEFAULT 0, water_rate INTEGER NOT NULL DEFAULT 0, trash_fee INTEGER NOT NULL DEFAULT 0, internet_fee INTEGER NOT NULL DEFAULT 0, other_fee INTEGER NOT NULL DEFAULT 0, paid_date TEXT, UNIQUE(room_id, month, year), FOREIGN KEY(room_id) REFERENCES rooms(_id))");
         createSettingsTable(db);
+        createMetadataTable(db);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
@@ -41,6 +42,11 @@ public class TroDatabase extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE invoices ADD COLUMN paid_date TEXT");
             db.execSQL("UPDATE invoices SET electricity_new=electricity, water_new=water");
         }
+        if (oldVersion < 5) createMetadataTable(db);
+    }
+
+    private void createMetadataTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)");
     }
 
     private void createSettingsTable(SQLiteDatabase db) {
@@ -91,21 +97,30 @@ public class TroDatabase extends SQLiteOpenHelper {
 
     public void seedReportSample() {
         SQLiteDatabase db = getWritableDatabase();
-        Cursor marker = db.rawQuery("SELECT COUNT(*) FROM rooms WHERE name IN ('Phòng 101','Phòng 102','Phòng 103','Phòng 104','Phòng 201','Phòng 202','Phòng 203','Phòng 204','Phòng 301','Phòng 302','Phòng 303','Phòng 304')", null);
-        int legacyRooms = marker.moveToFirst() ? marker.getInt(0) : 0;
-        marker.close();
+        Cursor seedMarker = db.rawQuery("SELECT 1 FROM app_metadata WHERE key='report_sample_seeded'", null);
+        boolean alreadySeeded = seedMarker.moveToFirst();
+        seedMarker.close();
+        if (alreadySeeded) return;
+
         Cursor roomCount = db.rawQuery("SELECT COUNT(*) FROM rooms", null);
         int existingRooms = roomCount.moveToFirst() ? roomCount.getInt(0) : 0;
         roomCount.close();
         Cursor tenantCount = db.rawQuery("SELECT COUNT(*) FROM tenants", null);
         int existingTenants = tenantCount.moveToFirst() ? tenantCount.getInt(0) : 0;
         tenantCount.close();
-        if (existingRooms > 0 && legacyRooms == existingRooms && existingTenants == 0) {
-            db.delete("invoices", null, null);
-            db.delete("rooms", null, null);
-        }
+        Cursor invoiceCount = db.rawQuery("SELECT COUNT(*) FROM invoices", null);
+        int existingInvoices = invoiceCount.moveToFirst() ? invoiceCount.getInt(0) : 0;
+        invoiceCount.close();
         db.beginTransaction();
         try {
+            if (existingRooms > 0 || existingTenants > 0 || existingInvoices > 0) {
+                ContentValues markerValue = new ContentValues();
+                markerValue.put("key", "report_sample_seeded");
+                markerValue.put("value", "existing_data");
+                db.insertWithOnConflict("app_metadata", null, markerValue, SQLiteDatabase.CONFLICT_REPLACE);
+                db.setTransactionSuccessful();
+                return;
+            }
             db.delete("sqlite_sequence", "name='rooms'", null);
             String[][] rooms = {
                     {"Phòng 101","2500000","1","Tầng 1"}, {"Phòng 102","2300000","0","Tầng 1"},
@@ -194,6 +209,10 @@ public class TroDatabase extends SQLiteOpenHelper {
                 v.put("paid", Integer.parseInt(row[6]));
                 db.insertWithOnConflict("invoices", null, v, SQLiteDatabase.CONFLICT_IGNORE);
             }
+            ContentValues markerValue = new ContentValues();
+            markerValue.put("key", "report_sample_seeded");
+            markerValue.put("value", "sample_data");
+            db.insertWithOnConflict("app_metadata", null, markerValue, SQLiteDatabase.CONFLICT_REPLACE);
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
@@ -449,6 +468,11 @@ public class TroDatabase extends SQLiteOpenHelper {
                         + "(SELECT COALESCE(SUM(total),0) FROM invoices WHERE paid=1 AND month=? AND year=?), "
                         + "(SELECT COALESCE(SUM(total),0) FROM invoices WHERE paid=0)",
                 new String[]{String.valueOf(month), String.valueOf(year)});
+    }
+
+    public Cursor paidRevenueByMonth() {
+        return getReadableDatabase().rawQuery(
+                "SELECT year,month,SUM(total) FROM invoices WHERE paid=1 GROUP BY year,month ORDER BY year,month", null);
     }
 
     public Cursor invoiceRooms() {

@@ -1,9 +1,12 @@
 package till.edu.quanlyphongtro;
 
 import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.Menu;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -14,6 +17,8 @@ import android.widget.ArrayAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.core.graphics.Insets;
@@ -21,10 +26,26 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+
 public class MainActivity extends AppCompatActivity {
+    private static final int TAB_HOME = 1;
+    private static final int TAB_ROOMS = 2;
+    private static final int TAB_TENANTS = 3;
+    private static final int TAB_INVOICES = 4;
     private EditText electricPrice, waterPrice, trashFee, internetFee, collectionDay, contractNoticeDays, residenceNoticeDays;
     private LinearLayout content;
+    private BottomNavigationView bottomNavigation;
     private TroDatabase database;
+    private ActivityResultLauncher<String> createBackupLauncher;
+    private ActivityResultLauncher<String[]> restoreBackupLauncher;
     private String roomFilter = "Tất cả";
     private String roomSearch = "";
     private String tenantStatusFilter = "Tất cả";
@@ -36,9 +57,16 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        createBackupLauncher = registerForActivityResult(
+                new ActivityResultContracts.CreateDocument("application/octet-stream"),
+                this::exportBackup);
+        restoreBackupLauncher = registerForActivityResult(
+                new ActivityResultContracts.OpenDocument(), this::confirmRestore);
         WindowCompat.enableEdgeToEdge(getWindow());
         database = new TroDatabase(this);
-        database.seedReportSample();
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            database.seedReportSample();
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -76,44 +104,191 @@ public class MainActivity extends AppCompatActivity {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
+        bottomNavigation = new BottomNavigationView(this);
+        bottomNavigation.getMenu().add(Menu.NONE, TAB_HOME, Menu.NONE, "Trang chủ")
+                .setIcon(android.R.drawable.ic_menu_view);
+        bottomNavigation.getMenu().add(Menu.NONE, TAB_ROOMS, Menu.NONE, "Phòng")
+                .setIcon(android.R.drawable.ic_menu_agenda);
+        bottomNavigation.getMenu().add(Menu.NONE, TAB_TENANTS, Menu.NONE, "Người thuê")
+                .setIcon(android.R.drawable.ic_menu_myplaces);
+        bottomNavigation.getMenu().add(Menu.NONE, TAB_INVOICES, Menu.NONE, "Hóa đơn")
+                .setIcon(android.R.drawable.ic_menu_manage);
+        bottomNavigation.setLabelVisibilityMode(BottomNavigationView.LABEL_VISIBILITY_LABELED);
+        bottomNavigation.getMenu().findItem(TAB_HOME).setChecked(true);
+        bottomNavigation.setOnItemSelectedListener(item -> {
+            if (item.getItemId() == TAB_HOME) showHome();
+            else if (item.getItemId() == TAB_ROOMS) showRooms();
+            else if (item.getItemId() == TAB_TENANTS) showTenants();
+            else if (item.getItemId() == TAB_INVOICES) showInvoices();
+            else return false;
+            return true;
+        });
+        root.addView(bottomNavigation, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         showHome();
+        ReminderScheduler.schedule(this);
+        if (getIntent().getBooleanExtra("open_reminders", false)) showReminders();
     }
 
     private void showNavigationMenu(android.view.View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add("Trang chủ").setOnMenuItemClickListener(item -> { showHome(); return true; });
-        menu.getMenu().add("Quản lý phòng").setOnMenuItemClickListener(item -> { showRooms(); return true; });
-        menu.getMenu().add("Người thuê").setOnMenuItemClickListener(item -> { showTenants(); return true; });
-        menu.getMenu().add("Hóa đơn").setOnMenuItemClickListener(item -> { showInvoices(); return true; });
         menu.getMenu().add("Thống kê").setOnMenuItemClickListener(item -> { showStatistics(); return true; });
         menu.getMenu().add("Nhắc việc").setOnMenuItemClickListener(item -> { showReminders(); return true; });
         menu.getMenu().add("Giá dịch vụ").setOnMenuItemClickListener(item -> { showSettings(); return true; });
+        menu.getMenu().add("Sao lưu / Khôi phục").setOnMenuItemClickListener(item -> { showDataTools(); return true; });
         menu.show();
     }
 
     private void showHome() {
         content.removeAllViews();
-        addTitle("Quản lý nhà trọ");
+        selectBottomTab(TAB_HOME);
+        addTitle("Tổng quan");
         java.util.Calendar now = java.util.Calendar.getInstance();
+        TextView monthLabel = new TextView(this);
+        monthLabel.setText("Tháng " + (now.get(java.util.Calendar.MONTH) + 1)
+                + "/" + now.get(java.util.Calendar.YEAR));
+        monthLabel.setTextSize(14);
+        monthLabel.setTextColor(0xFF64748B);
+        monthLabel.setGravity(Gravity.CENTER);
+        content.addView(monthLabel);
         Cursor summary = database.summary(now.get(java.util.Calendar.MONTH) + 1,
                 now.get(java.util.Calendar.YEAR));
         if (summary.moveToFirst()) {
             addDashboardGrid(summary.getInt(0), summary.getInt(1), summary.getLong(3), summary.getLong(2));
         }
         summary.close();
-        addDashboardGridButton("Phòng", "Quản lý phòng", this::showRooms,
-                "Người thuê", "Quản lý người thuê", this::showTenants);
-        addDashboardGridButton("Hóa đơn", "Lập hóa đơn", this::showInvoices,
-                "Lịch sử", "Xem hóa đơn đã lưu", this::showInvoices);
-        addDashboardGridButton("Thống kê", "Doanh thu và công nợ", this::showStatistics,
-                "Cài đặt giá", "Đơn giá dịch vụ", this::showSettings);
+        addHomeAlert();
+        addSectionHeading("Thao tác nhanh");
+        addDashboardGridButton("Lập hóa đơn", "Nhập chỉ số điện nước", this::showCreateInvoice,
+                "Thêm người thuê", "Tạo hồ sơ và hợp đồng", this::showAddTenant);
+        addSectionHeading("Hóa đơn gần đây");
+        addRecentInvoices();
     }
 
     private void addDashboardGrid(int roomCount, int vacantCount, long unpaid, long revenue) {
-        addDashboardGridButton("Tổng số phòng", String.valueOf(roomCount), null,
-                "Phòng trống", String.valueOf(vacantCount), null);
-        addDashboardGridButton("Chưa thu tiền", formatMoney(unpaid), null,
-                "Doanh thu tháng", formatMoney(revenue), null);
+        addMetricRow("Tổng số phòng", String.valueOf(roomCount),
+                "Phòng trống", String.valueOf(vacantCount));
+        addMetricRow("Chưa thu", formatMoney(unpaid),
+                "Đã thu tháng này", formatMoney(revenue));
+    }
+
+    private void addMetricRow(String leftTitle, String leftValue, String rightTitle, String rightValue) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        addMetricCell(row, leftTitle, leftValue);
+        addMetricCell(row, rightTitle, rightValue);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        content.addView(row, params);
+    }
+
+    private void addMetricCell(LinearLayout row, String title, String value) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
+        background.setColor(0xFFFFFFFF);
+        background.setCornerRadius(dp(14));
+        card.setBackground(background);
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextSize(13);
+        label.setTextColor(0xFF64748B);
+        TextView amount = new TextView(this);
+        amount.setText(value);
+        amount.setTextSize(19);
+        amount.setTypeface(null, android.graphics.Typeface.BOLD);
+        amount.setTextColor(0xFF172554);
+        LinearLayout.LayoutParams amountParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        amountParams.topMargin = dp(4);
+        card.addView(label);
+        card.addView(amount, amountParams);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                0, dp(78), 1);
+        cardParams.setMargins(dp(4), 0, dp(4), 0);
+        row.addView(card, cardParams);
+    }
+
+    private void addHomeAlert() {
+        Cursor settings = database.settings();
+        int contractDays = settings.moveToFirst() ? settings.getInt(5) : 10;
+        int residenceDays = settings.moveToFirst() ? settings.getInt(6) : 7;
+        settings.close();
+        Cursor counts = database.tenantAlertCounts(contractDays, residenceDays);
+        int expiring = 0;
+        int unregistered = 0;
+        if (counts.moveToFirst()) {
+            expiring = counts.isNull(0) ? 0 : counts.getInt(0);
+            unregistered = counts.isNull(1) ? 0 : counts.getInt(1);
+        }
+        counts.close();
+        if (expiring + unregistered == 0) return;
+
+        Button alert = new Button(this);
+        alert.setAllCaps(false);
+        alert.setText("⚠  " + expiring + " hợp đồng sắp hết hạn · "
+                + unregistered + " người chưa đăng ký cư trú     Xem");
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(14);
+        content.addView(alert, params);
+        alert.setOnClickListener(v -> {
+            tenantFilterIds = new java.util.HashSet<>();
+            Cursor matches = database.tenantsNeedingAttention(contractDays, residenceDays);
+            while (matches.moveToNext()) tenantFilterIds.add(matches.getLong(0));
+            matches.close();
+            showTenants();
+        });
+    }
+
+    private void addSectionHeading(String title) {
+        TextView heading = new TextView(this);
+        heading.setText(title);
+        heading.setTextSize(17);
+        heading.setTypeface(null, android.graphics.Typeface.BOLD);
+        heading.setTextColor(0xFF172554);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(dp(4), dp(20), 0, dp(4));
+        content.addView(heading, params);
+    }
+
+    private void addRecentInvoices() {
+        Cursor invoices = database.invoices();
+        int shown = 0;
+        while (invoices.moveToNext() && shown < 3) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
+            background.setColor(0xFFFFFFFF);
+            background.setCornerRadius(dp(12));
+            card.setBackground(background);
+            TextView room = new TextView(this);
+            room.setText(invoices.getString(1) + " · " + invoices.getInt(2) + "/" + invoices.getInt(3));
+            room.setTextSize(15);
+            room.setTypeface(null, android.graphics.Typeface.BOLD);
+            room.setTextColor(0xFF172554);
+            TextView status = new TextView(this);
+            status.setText((invoices.getInt(7) == 1 ? "Đã thu" : "Chưa thu")
+                    + "  ·  " + formatMoney(invoices.getLong(6)));
+            status.setTextSize(14);
+            status.setTextColor(invoices.getInt(7) == 1 ? 0xFF15803D : 0xFFB45309);
+            card.addView(room);
+            card.addView(status);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.topMargin = dp(6);
+            content.addView(card, params);
+            card.setOnClickListener(v -> showInvoices());
+            shown++;
+        }
+        invoices.close();
+        if (shown == 0) addMessage("Chưa có hóa đơn. Nhấn “Lập hóa đơn” để bắt đầu.");
     }
 
     private void addDashboardGridButton(String leftTitle, String leftSubtitle, Runnable leftAction,
@@ -126,6 +301,12 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(8);
         content.addView(row, params);
+    }
+
+    private void selectBottomTab(int tabId) {
+        if (bottomNavigation != null && bottomNavigation.getMenu().findItem(tabId) != null) {
+            bottomNavigation.getMenu().findItem(tabId).setChecked(true);
+        }
     }
 
     private void addDashboardCell(LinearLayout row, String title, String subtitle, Runnable action) {
@@ -157,9 +338,21 @@ public class MainActivity extends AppCompatActivity {
     private void showReminders() {
         content.removeAllViews();
         addTitle("Nhắc việc");
-        int collectionDay = getPreferences(MODE_PRIVATE).getInt("collection_day", 5);
-        int contractDays = getPreferences(MODE_PRIVATE).getInt("contract_notice_days", 10);
-        int residenceDays = getPreferences(MODE_PRIVATE).getInt("residence_notice_days", 7);
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1001);
+        }
+        int collectionDay = 5;
+        int contractDays = 10;
+        int residenceDays = 7;
+        Cursor savedSettings = database.settings();
+        if (savedSettings.moveToFirst()) {
+            collectionDay = savedSettings.getInt(4);
+            contractDays = savedSettings.getInt(5);
+            residenceDays = savedSettings.getInt(6);
+        }
+        savedSettings.close();
         addMessage("Ngày nhắc thu tiền hằng tháng: " + collectionDay);
         Cursor bills = database.invoices();
         boolean unpaid = false;
@@ -211,6 +404,27 @@ public class MainActivity extends AppCompatActivity {
             addStat("Tổng tiền chưa thu", formatMoney(summary.getLong(3)));
         }
         summary.close();
+        long[] revenues = new long[6];
+        String[] labels = new String[6];
+        java.util.Calendar chartMonth = (java.util.Calendar) now.clone();
+        chartMonth.add(java.util.Calendar.MONTH, -5);
+        java.util.HashMap<String, Long> revenueByMonth = new java.util.HashMap<>();
+        Cursor monthly = database.paidRevenueByMonth();
+        while (monthly.moveToNext()) {
+            revenueByMonth.put(monthly.getInt(0) + "-" + monthly.getInt(1), monthly.getLong(2));
+        }
+        monthly.close();
+        for (int i = 0; i < revenues.length; i++) {
+            int chartYear = chartMonth.get(java.util.Calendar.YEAR);
+            int chartMonthNumber = chartMonth.get(java.util.Calendar.MONTH) + 1;
+            labels[i] = String.format(java.util.Locale.getDefault(), "%02d/%02d", chartMonthNumber, chartYear % 100);
+            revenues[i] = revenueByMonth.getOrDefault(chartYear + "-" + chartMonthNumber, 0L);
+            chartMonth.add(java.util.Calendar.MONTH, 1);
+        }
+        addMessage("Doanh thu đã thu 6 tháng gần nhất");
+        RevenueChartView chart = new RevenueChartView(this, labels, revenues);
+        content.addView(chart, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(230)));
         Button invoices = new Button(this);
         invoices.setText("Mở hóa đơn");
         content.addView(invoices);
@@ -236,6 +450,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showRooms() {
         content.removeAllViews();
+        selectBottomTab(TAB_ROOMS);
         addTitle("Quản lý phòng");
         Spinner filter = new Spinner(this);
         String[] filters = {"Tất cả", "Trống", "Đang thuê"};
@@ -275,11 +490,7 @@ public class MainActivity extends AppCompatActivity {
             row.setTextSize(16);
             row.setTextColor(0xFF222222);
             row.setPadding(dp(16), dp(14), dp(16), dp(14));
-            row.setBackgroundColor(0xFFFFFFFF);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.topMargin = dp(8);
-            content.addView(row, params);
+            styleListCard(row);
             long roomId = cursor.getLong(0);
             String roomName = cursor.getString(1);
             long roomRent = cursor.getLong(2);
@@ -299,7 +510,10 @@ public class MainActivity extends AppCompatActivity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             deleteParams.setMargins(dp(4), 0, dp(4), 0);
             actions.addView(deleteRoom, deleteParams);
-            content.addView(actions);
+            LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            actionsParams.topMargin = dp(2);
+            content.addView(actions, actionsParams);
             editRoom.setOnClickListener(v -> showEditRoom(roomId, roomName, roomRent, roomNote));
             deleteRoom.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("Xóa phòng")
@@ -361,6 +575,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showInvoices() {
         content.removeAllViews();
+        selectBottomTab(TAB_INVOICES);
         addTitle("Lịch sử hóa đơn");
         java.util.ArrayList<String> roomOptions = new java.util.ArrayList<>();
         roomOptions.add("Tất cả");
@@ -420,10 +635,10 @@ public class MainActivity extends AppCompatActivity {
             String paidDate = cursor.getString(18);
             long invoiceTotal = cursor.getLong(6);
             String costDetails = invoiceRent > 0
-                    ? "\\nTiền phòng: " + formatMoney(invoiceRent)
-                    + "\\nTiền điện: " + formatMoney((invoiceElectricityNew-invoiceElectricityOld)*invoiceElectricityRate)
-                    + "\\nTiền nước: " + formatMoney((invoiceWaterNew-invoiceWaterOld)*invoiceWaterRate)
-                    + "\\nPhí rác/internet/khác: " + formatMoney(invoiceTrash+invoiceInternet+invoiceOther)
+                    ? "\nTiền phòng: " + formatMoney(invoiceRent)
+                    + "\nTiền điện: " + formatMoney((invoiceElectricityNew-invoiceElectricityOld)*invoiceElectricityRate)
+                    + "\nTiền nước: " + formatMoney((invoiceWaterNew-invoiceWaterOld)*invoiceWaterRate)
+                    + "\nPhí rác/internet/khác: " + formatMoney(invoiceTrash+invoiceInternet+invoiceOther)
                     : "\\nChi tiết giá chưa được lưu cho hóa đơn cũ";
             TextView row = new TextView(this);
             row.setText(cursor.getString(1) + " — " + cursor.getInt(2) + "/" + cursor.getInt(3)
@@ -434,11 +649,7 @@ public class MainActivity extends AppCompatActivity {
                     + "\nTrạng thái: " + (cursor.getInt(7) == 1 ? "Đã thu" + (paidDate == null ? "" : " ngày " + paidDate) : "Chưa thu"));
             row.setTextSize(16);
             row.setPadding(dp(16), dp(14), dp(16), dp(14));
-            row.setBackgroundColor(0xFFFFFFFF);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.topMargin = dp(8);
-            content.addView(row, params);
+            styleListCard(row);
             Button share = new Button(this);
             share.setText("Chia sẻ hóa đơn");
             content.addView(share);
@@ -447,7 +658,9 @@ public class MainActivity extends AppCompatActivity {
                     + "\nĐiện: " + invoiceElectricityOld + " → " + invoiceElectricityNew + " kWh"
                     + "\nNước: " + invoiceWaterOld + " → " + invoiceWaterNew + " m³"
                     + costDetails
-                    + "\nTổng tiền: " + formatMoney(invoiceTotal);
+                    + "\nTổng tiền: " + formatMoney(invoiceTotal)
+                    + "\nTrạng thái: " + (cursor.getInt(7) == 1
+                    ? "Đã thu" + (paidDate == null ? "" : " ngày " + paidDate) : "Chưa thu");
             share.setOnClickListener(v -> {
                 android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_SEND);
                 intent.setType("text/plain");
@@ -654,6 +867,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showTenants() {
         content.removeAllViews();
+        selectBottomTab(TAB_TENANTS);
         addTitle("Quản lý người thuê");
         Spinner statusFilter = new Spinner(this);
         String[] tenantFilters = {"Tất cả", "Đang ở", "Đã trả phòng"};
@@ -717,8 +931,7 @@ public class MainActivity extends AppCompatActivity {
                     + (cursor.getInt(6) == 1 && cursor.getInt(7) == 0 && !residenceAlertLabel(cursor.getString(3)).isEmpty() ? "\n" + residenceAlertLabel(cursor.getString(3)) : ""));
             row.setTextSize(16);
             row.setPadding(dp(16), dp(14), dp(16), dp(14));
-            row.setBackgroundColor(0xFFFFFFFF);
-            content.addView(row);
+            styleListCard(row);
             long tenantDeposit = cursor.getLong(5);
             long tenantRoomId = cursor.getLong(10);
             String tenantName = cursor.getString(0);
@@ -988,7 +1201,7 @@ public class MainActivity extends AppCompatActivity {
             residenceNoticeDays.setText(String.valueOf(savedSettings.getInt(6)));
         }
         savedSettings.close();
-        addMessage("Giới hạn đề tài: ứng dụng chưa hỗ trợ sao lưu và khôi phục dữ liệu.");
+        addMessage("Bạn có thể tạo hoặc khôi phục bản sao lưu từ menu phía trên.");
         Button save = new Button(this);
         save.setText("Lưu cài đặt");
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -996,6 +1209,156 @@ public class MainActivity extends AppCompatActivity {
         params.topMargin = dp(20);
         content.addView(save, params);
         save.setOnClickListener(v -> saveSettings());
+    }
+
+    private void showDataTools() {
+        content.removeAllViews();
+        addTitle("Sao lưu và khôi phục");
+        addMessage("Bản sao lưu gồm phòng, người thuê, hóa đơn và cài đặt. Hãy lưu tệp ở nơi an toàn.");
+
+        Button backup = new Button(this);
+        backup.setText("Tạo bản sao lưu");
+        content.addView(backup);
+        backup.setOnClickListener(v -> {
+            String name = "nha_tro_backup_"
+                    + new java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US)
+                    .format(new java.util.Date()) + ".db";
+            createBackupLauncher.launch(name);
+        });
+
+        Button restore = new Button(this);
+        restore.setText("Khôi phục từ tệp");
+        content.addView(restore);
+        restore.setOnClickListener(v -> restoreBackupLauncher.launch(new String[]{"*/*"}));
+        addMessage("Khôi phục sẽ thay dữ liệu hiện tại bằng dữ liệu trong tệp sao lưu. App sẽ kiểm tra tệp trước khi áp dụng.");
+    }
+
+    private void exportBackup(Uri destination) {
+        if (destination == null) return;
+        File source = getDatabasePath("quan_ly_phong_tro.db");
+        database.close();
+        try {
+            if (!source.isFile()) throw new IOException("Không tìm thấy cơ sở dữ liệu.");
+            try (InputStream input = new FileInputStream(source);
+                 OutputStream output = getContentResolver().openOutputStream(destination)) {
+                if (output == null) throw new IOException("Không thể ghi vào vị trí đã chọn.");
+                copyStream(input, output, 100L * 1024 * 1024);
+            }
+            Toast.makeText(this, "Đã tạo bản sao lưu.", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Không tạo được bản sao lưu: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        } finally {
+            database = new TroDatabase(this);
+        }
+    }
+
+    private void confirmRestore(Uri source) {
+        if (source == null) return;
+        String fileName = source.getLastPathSegment();
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Khôi phục dữ liệu")
+                .setMessage("Dữ liệu hiện tại sẽ được thay bằng bản sao lưu "
+                        + (fileName == null ? "đã chọn" : fileName) + ". Tiếp tục?")
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Khôi phục", (dialog, which) -> restoreBackup(source))
+                .show();
+    }
+
+    private void restoreBackup(Uri source) {
+        File candidate = new File(getCacheDir(), "restore_candidate.db");
+        File rollback = new File(getCacheDir(), "restore_rollback.db");
+        File destination = getDatabasePath("quan_ly_phong_tro.db");
+        boolean[] preserveRollback = {false};
+        try {
+            try (InputStream input = getContentResolver().openInputStream(source);
+                 OutputStream output = new FileOutputStream(candidate)) {
+                if (input == null) throw new IOException("Không đọc được tệp đã chọn.");
+                copyStream(input, output, 100L * 1024 * 1024);
+            }
+            validateBackup(candidate);
+
+            database.close();
+            if (destination.isFile()) copyFile(destination, rollback);
+            deleteDatabaseSidecars(destination);
+            try {
+                copyFile(candidate, destination);
+                database = new TroDatabase(this);
+                database.getWritableDatabase();
+                if (rollback.exists()) rollback.delete();
+                Toast.makeText(this, "Đã khôi phục dữ liệu. Hãy kiểm tra lại danh sách.", Toast.LENGTH_LONG).show();
+                showDataTools();
+            } catch (Exception restoreError) {
+                database.close();
+                deleteDatabaseSidecars(destination);
+                try {
+                    if (rollback.isFile()) copyFile(rollback, destination);
+                    database = new TroDatabase(this);
+                    database.getWritableDatabase();
+                } catch (Exception recoveryError) {
+                    preserveRollback[0] = true;
+                    throw new IOException("Khôi phục lỗi; bản dữ liệu trước được giữ tạm trong vùng ứng dụng.", recoveryError);
+                }
+                throw restoreError;
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Không khôi phục được: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        } finally {
+            candidate.delete();
+            if (!preserveRollback[0]) rollback.delete();
+        }
+    }
+
+    private void validateBackup(File file) throws IOException {
+        SQLiteDatabase candidate;
+        try {
+            candidate = SQLiteDatabase.openDatabase(file.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+        } catch (android.database.sqlite.SQLiteException e) {
+            throw new IOException("Tệp không phải cơ sở dữ liệu SQLite hợp lệ.", e);
+        }
+        try {
+            if (candidate.getVersion() != 5) throw new IOException("Tệp sao lưu không tương thích với phiên bản dữ liệu này.");
+            Cursor integrity = candidate.rawQuery("PRAGMA integrity_check", null);
+            boolean isValid = integrity.moveToFirst() && "ok".equalsIgnoreCase(integrity.getString(0));
+            integrity.close();
+            if (!isValid) throw new IOException("Cơ sở dữ liệu trong tệp bị lỗi.");
+            Cursor tables = candidate.rawQuery(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                            + "AND name IN ('rooms','tenants','invoices','app_settings','app_metadata')", null);
+            boolean hasRequiredTables = tables.moveToFirst() && tables.getInt(0) == 5;
+            tables.close();
+            if (!hasRequiredTables) throw new IOException("Tệp không có đủ các bảng của ứng dụng.");
+            Cursor foreignKeys = candidate.rawQuery("PRAGMA foreign_key_check", null);
+            boolean hasBrokenReferences = foreignKeys.moveToFirst();
+            foreignKeys.close();
+            if (hasBrokenReferences) throw new IOException("Tệp có dữ liệu liên kết không hợp lệ.");
+        } finally {
+            candidate.close();
+        }
+    }
+
+    private void copyFile(File source, File destination) throws IOException {
+        try (InputStream input = new FileInputStream(source);
+             OutputStream output = new FileOutputStream(destination)) {
+            copyStream(input, output, 100L * 1024 * 1024);
+        }
+    }
+
+    private void copyStream(InputStream input, OutputStream output, long maxBytes) throws IOException {
+        byte[] buffer = new byte[16 * 1024];
+        long copied = 0;
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            copied += read;
+            if (copied > maxBytes) throw new IOException("Tệp vượt quá giới hạn 100 MB.");
+            output.write(buffer, 0, read);
+        }
+        output.flush();
+    }
+
+    private void deleteDatabaseSidecars(File databaseFile) {
+        new File(databaseFile.getPath() + "-wal").delete();
+        new File(databaseFile.getPath() + "-shm").delete();
+        new File(databaseFile.getPath() + "-journal").delete();
     }
 
     private void addTitle(String text) {
@@ -1014,6 +1377,17 @@ public class MainActivity extends AppCompatActivity {
         message.setTextSize(16);
         message.setPadding(dp(8), dp(16), dp(8), dp(16));
         content.addView(message);
+    }
+
+    private void styleListCard(TextView card) {
+        android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
+        background.setColor(0xFFFFFFFF);
+        background.setCornerRadius(dp(14));
+        card.setBackground(background);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        content.addView(card, params);
     }
 
     private EditText addField(String label, String key, int defaultValue) {
